@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Minecraft Blast Ultimate Clone</title>
+<style>
+@font-face{
+  font-family:'Minecraft';
+  src:url('https://fonts.cdnfonts.com/s/18483/Minecraft.woff') format('woff');
+}
+body{
+  margin:0;
+  background:#1b1b1b;
+  font-family:'Minecraft', monospace;
+  color:#fff;
+  text-align:center;
+  overflow-x:hidden;
+}
+.top{
+  display:flex;
+  justify-content:space-between;
+  padding:10px;
+  background:#333;
+  font-size:18px;
+}
+#board{
+  display:grid;
+  grid-template-columns:repeat(8,1fr);
+  gap:2px;
+  padding:10px;
+  position:relative;
+}
+.tile{
+  aspect-ratio:1;
+  border-radius:2px;
+  border:2px solid #111;
+  position:relative;
+  cursor:pointer;
+  transition: transform .2s, opacity .2s;
+  background-size: cover;
+}
+.tile:active{transform:scale(.9)}
+.red{background-image:linear-gradient(45deg,#e74c3c,#c0392b)}
+.blue{background-image:linear-gradient(45deg,#3498db,#2980b9)}
+.green{background-image:linear-gradient(45deg,#2ecc71,#27ae60)}
+.yellow{background-image:linear-gradient(45deg,#f1c40f,#f39c12)}
+.purple{background-image:linear-gradient(45deg,#9b59b6,#8e44ad)}
+.grass::after{content:"🌿";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px}
+.locked::after{content:"🔒";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px}
+.tnt::after{content:"💣";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px}
+#msg{font-size:22px;margin:10px;height:28px;transition:opacity .5s}
+button{padding:10px 18px;margin:10px;font-size:16px;background:#555;color:white;border:none;border-radius:4px}
+.particle{
+  width:12px;height:12px;position:absolute;border-radius:50%;pointer-events:none;z-index:10;
+  animation:fly .5s ease-out forwards;
+}
+@keyframes fly{
+  0%{transform:translate(0,0);opacity:1;}
+  100%{transform:translate(var(--dx),var(--dy));opacity:0;}
+}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div>🎯 Goal: <span id="goal">60</span></div>
+  <div>Moves: <span id="moves">30</span></div>
+</div>
+
+<div id="board"></div>
+<div id="msg"></div>
+<button onclick="init()">Restart Level</button>
+
+<audio id="tapSound" src="data:audio/wav;base64,UklGRlIAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="></audio>
+<audio id="blastSound" src="data:audio/wav;base64,UklGRlIAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="></audio>
+<audio id="tntSound" src="data:audio/wav;base64,UklGRlIAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="></audio>
+<audio id="winSound" src="data:audio/wav;base64,UklGRlIAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="></audio>
+<audio id="loseSound" src="data:audio/wav;base64,UklGRlIAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="></audio>
+
+<script>
+const N=8, colors=["red","blue","green","yellow","purple"];
+let grid=[], moves, goal, level=1;
+const board=document.getElementById("board");
+const goalEl=document.getElementById("goal");
+const movesEl=document.getElementById("moves");
+const msg=document.getElementById("msg");
+
+const tapSound=document.getElementById("tapSound");
+const blastSound=document.getElementById("blastSound");
+const tntSound=document.getElementById("tntSound");
+const winSound=document.getElementById("winSound");
+const loseSound=document.getElementById("loseSound");
+
+function randColor(){return colors[Math.floor(Math.random()*colors.length)]}
+function idx(x,y){return y*N+x}
+function xy(i){return [i%N,Math.floor(i/N)]}
+function neigh(i){
+  const [x,y]=xy(i), a=[];
+  if(x>0)a.push(idx(x-1,y));
+  if(x<N-1)a.push(idx(x+1,y));
+  if(y>0)a.push(idx(x,y-1));
+  if(y<N-1)a.push(idx(x,y+1));
+  return a;
+}
+
+function setupLevel(){
+  moves=28 - level;
+  goal=70 + level*10;
+  grid=[];
+  for(let i=0;i<N*N;i++){
+    grid.push({
+      color:randColor(),
+      grass:Math.random()<0.12,
+      locked:Math.random()<0.08,
+      tnt:false
+    });
+  }
+}
+
+function init(){
+  setupLevel();
+  draw();
+  msg.style.opacity=1;
+  msg.textContent="Level "+level;
+}
+
+function draw(){
+  board.innerHTML="";
+  grid.forEach((c,i)=>{
+    if(!c) return;
+    const d=document.createElement("div");
+    d.className="tile "+c.color+
+      (c.grass?" grass":"")+
+      (c.locked?" locked":"")+
+      (c.tnt?" tnt":"");
+    d.onclick=()=>tap(i);
+    board.appendChild(d);
+  });
+  goalEl.textContent=Math.max(goal,0);
+  movesEl.textContent=moves;
+}
+
+function flood(i,color,seen=new Set()){
+  if(seen.has(i)) return seen;
+  if(!grid[i] || grid[i].color!==color) return seen;
+  seen.add(i);
+  neigh(i).forEach(n=>flood(n,color,seen));
+  return seen;
+}
+
+function createParticles(x,y,color,count=10){
+  for(let i=0;i<count;i++){
+    const p=document.createElement("div");
+    p.className="particle";
+    p.style.background=color;
+    p.style.left=(x*50+25)+"px";
+    p.style.top=(y*50+25)+"px";
+    const dx=(Math.random()-0.5)*60+"px";
+    const dy=(Math.random()-0.5)*60+"px";
+    p.style.setProperty('--dx',dx);
+    p.style.setProperty('--dy',dy);
+    board.appendChild(p);
+    setTimeout(()=>p.remove(),500);
+  }
+}
+
+function clearAround(i){
+  const [x,y]=xy(i);
+  neigh(i).forEach(n=>{
+    if(grid[n]){
+      if(grid[n].grass || grid[n].locked) createParticles(x,y,'#fff',5);
+      grid[n].grass=false;
+      grid[n].locked=false;
+    }
+  });
+}
+
+function explodeTNT(i){
+  tntSound.currentTime=0; tntSound.play();
+  const [x,y]=xy(i);
+  createParticles(x,y,'#f00',20);
+  for(let dx=-1;dx<=1;dx++){
+    for(let dy=-1;dy<=1;dy++){
+      const nx=x+dx, ny=y+dy;
+      if(nx>=0&&nx<N&&ny>=0&&ny<N){
+        const j=idx(nx,ny);
+        if(grid[j]){
+          createParticles(...xy(j),grid[j].color||'#fff',10);
+          grid[j]=null;
+          goal--;
+        }
+      }
+    }
+  }
+}
+
+function tap(i){
+  if(moves<=0) return;
+  const c=grid[i];
+  if(!c || c.locked) return;
+  tapSound.currentTime=0; tapSound.play();
+
+  if(c.tnt){
+    explodeTNT(i);
+  }else{
+    const group=[...flood(i,c.color)];
+    if(group.length<2) return;
+
+    if(group.length>=7){
+      grid[i].tnt=true;
+      blastSound.currentTime=0; blastSound.play();
+      const [x,y]=xy(i); createParticles(x,y,c.color,15);
+      group.forEach(j=>{ if(j!==i){createParticles(...xy(j),c.color,10);grid[j]=null;goal--;} });
+    }else{
+      const [x,y]=xy(i); createParticles(x,y,c.color,10);
+      group.forEach(j=>{
+        grid[j]=null;
+        goal--;
+        clearAround(j);
+      });
+    }
+  }
+
+  moves--;
+  gravity();
+  refill();
+  draw();
+  checkState();
+}
+
+function gravity(){
+  for(let x=0;x<N;x++){
+    for(let y=N-1;y>=0;y--){
+      if(!grid[idx(x,y)]){
+        for(let yy=y-1;yy>=0;yy--){
+          if(grid[idx(x,yy)]){
+            grid[idx(x,y)]=grid[idx(x,yy)];
+            grid[idx(x,yy)]=null;
+            break;
+          }
+        }
+      }
+    }
+  }
+}
+
+function refill(){
+  for(let i=0;i<N*N;i++){
+    if(!grid[i]){
+      grid[i]={color:randColor(),grass:false,locked:false,tnt:false};
+    }
+  }
+}
+
+function checkState(){
+  if(goal<=0){
+    winSound.currentTime=0; winSound.play();
+    msg.style.opacity=1;
+    msg.textContent="✅ Level Complete!";
+    level++;
+    setTimeout(init,1200);
+  }else if(moves<=0){
+    loseSound.currentTime=0; loseSound.play();
+    msg.style.opacity=1;
+    msg.textContent="❌ Out of Moves!";
+  }
+}
+
+init();
+</script>
+</body>
+</html>
